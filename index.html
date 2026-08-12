@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Theo Dõi Ngày Phép, Bù - TYT Xã Mộ Đức</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Times+New+Roman&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        
+        .sticky-col-1 { position: sticky; left: 0; z-index: 20; background-color: white; border-right: 1px solid #e2e8f0; }
+        .sticky-col-2 { position: sticky; left: 40px; z-index: 20; background-color: white; border-right: 2px solid #cbd5e1; }
+        
+        thead th { position: sticky; top: 0; z-index: 30; }
+        thead th.sticky-col-1, thead th.sticky-col-2 { z-index: 40; }
+
+        /* Input styling in table */
+        .cell-input {
+            width: 100%; height: 100%; min-height: 36px; border: none; outline: none; 
+            text-align: center; background: transparent; font-size: 13px; color: #1f2937;
+        }
+        .cell-input:focus { background-color: #eef2ff; }
+        .cell-input[readonly] { background-color: #f8fafc; font-weight: bold; color: #4338ca; cursor: default; }
+
+        .no-scrollbar::-webkit-scrollbar { height: 10px; width: 10px;}
+        .no-scrollbar::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 4px; }
+        .no-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .no-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        #loading-overlay { display: none; }
+        .loader {
+            border: 4px solid #f3f3f3; border-top: 4px solid #4f46e5;
+            border-radius: 50%; width: 40px; height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* --- PRINT PDF --- */
+        @media print {
+            body { background-color: white; margin: 0; padding: 0; }
+            body > *:not(#print-container) { display: none !important; }
+            #print-container { display: block !important; }
+            @page { size: A4 landscape; margin: 10mm; } 
+            #print-container table { page-break-inside: auto; border-collapse: collapse; width: 100%; text-align: center;}
+            #print-container tr { page-break-inside: avoid; page-break-after: auto; }
+            #print-container thead { display: table-header-group; }
+            #print-container th, #print-container td { border: 1px solid black !important; padding: 4px; font-size: 10pt;}
+            #print-container th { font-weight: bold; }
+        }
+        #print-container { display: none; font-family: 'Times New Roman', Times, serif; color: black; }
+    </style>
+</head>
+<body class="text-gray-800 h-screen flex flex-col overflow-hidden">
+
+    <!-- OVERLAY LOADING -->
+    <div id="loading-overlay" class="fixed inset-0 bg-white/80 backdrop-blur-sm z-50 flex flex-col items-center justify-center">
+        <div class="loader mb-4"></div>
+        <p class="text-indigo-600 font-semibold text-lg" id="loading-text">Đang xử lý dữ liệu...</p>
+    </div>
+
+    <!-- MAIN APP CONTAINER -->
+    <div class="flex-none p-4 md:p-6 pb-2">
+        <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-4 flex flex-col md:flex-row justify-between items-center gap-4 border-l-4 border-l-indigo-600">
+            <div>
+                <h1 class="text-2xl font-bold text-indigo-800 flex items-center">
+                    <i class="fa-solid fa-umbrella-beach mr-3"></i> Quản Lý Ngày Phép, Nghỉ Bù
+                </h1>
+                <p class="text-sm text-gray-500 mt-1">Cập nhật và theo dõi số ngày nghỉ của nhân viên</p>
+            </div>
+            <div class="flex flex-wrap gap-2 justify-end">
+                <button onclick="toggleSetupModal()" class="px-3 py-2 bg-gray-100 text-gray-700 font-medium rounded-lg hover:bg-gray-200 transition text-sm">
+                    <i class="fa-solid fa-gear mr-1"></i> API
+                </button>
+                <button onclick="syncFromTimesheet()" class="px-3 py-2 bg-purple-50 text-purple-700 border border-purple-200 font-medium rounded-lg hover:bg-purple-100 transition shadow-sm text-sm" title="Tự động kéo ngày trực, T7/CN, Phép, Bù từ Bảng Chấm Công">
+                    <i class="fa-solid fa-rotate mr-1"></i> Đồng bộ Chấm Công
+                </button>
+                <button onclick="exportToExcel()" class="px-3 py-2 bg-green-50 text-green-700 border border-green-200 font-medium rounded-lg hover:bg-green-100 transition shadow-sm text-sm">
+                    <i class="fa-solid fa-file-excel mr-1"></i> Xuất Excel
+                </button>
+                <button onclick="printTimesheet()" class="px-3 py-2 bg-red-50 text-red-700 border border-red-200 font-medium rounded-lg hover:bg-red-100 transition shadow-sm text-sm">
+                    <i class="fa-solid fa-file-pdf mr-1"></i> In Bảng Tổng Hợp
+                </button>
+                <button onclick="loadData()" class="px-3 py-2 bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium rounded-lg hover:bg-indigo-100 transition shadow-sm text-sm">
+                    <i class="fa-solid fa-cloud-arrow-down mr-1"></i> Tải dữ liệu
+                </button>
+                <button onclick="saveData()" class="px-3 py-2 bg-indigo-600 text-white font-medium rounded-lg hover:bg-indigo-700 transition shadow-sm text-sm">
+                    <i class="fa-solid fa-cloud-arrow-up mr-1"></i> Lưu Lên Cloud
+                </button>
+            </div>
+        </div>
+
+        <!-- Thanh Chọn Tháng -->
+        <div class="flex flex-col md:flex-row justify-between items-end md:items-center gap-4 mb-2">
+            <div class="flex items-center gap-2 bg-white p-2 rounded-lg border border-gray-200 shadow-sm">
+                <label class="font-semibold text-gray-700 text-sm ml-2">Tháng:</label>
+                <input type="number" id="select-month" min="1" max="12" class="w-16 p-1 border border-gray-300 rounded text-center outline-none focus:border-indigo-500" onchange="generateGrid()">
+                <label class="font-semibold text-gray-700 text-sm">Năm:</label>
+                <input type="number" id="select-year" min="2020" max="2030" class="w-20 p-1 border border-gray-300 rounded text-center outline-none focus:border-indigo-500" onchange="generateGrid()">
+                <button onclick="generateGrid()" class="ml-2 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded text-sm font-medium text-gray-700 transition" title="Tải lại giao diện"><i class="fa-solid fa-rotate-right"></i></button>
+            </div>
+            
+            <div class="flex items-center gap-2 bg-white p-2 rounded-lg border border-gray-200 shadow-sm flex-1 md:flex-none">
+                <i class="fa-solid fa-magnifying-glass text-gray-400 ml-1"></i>
+                <input type="text" id="search-emp" placeholder="Tìm tên nhân viên..." class="w-full md:w-56 p-1 border-none outline-none text-sm focus:ring-0" onkeyup="renderBody()">
+            </div>
+        </div>
+    </div>
+
+    <!-- MAIN GRID -->
+    <div class="flex-1 overflow-hidden p-4 md:p-6 pt-0 flex flex-col">
+        <div class="flex-1 bg-white rounded-xl shadow-sm border border-gray-200 overflow-auto no-scrollbar relative" id="table-container">
+            <table class="w-max min-w-full text-xs text-center border-collapse">
+                <thead id="grid-header" class="bg-gray-100">
+                    <!-- Sẽ được sinh bằng JS -->
+                </thead>
+                <tbody id="grid-body">
+                    <!-- Sẽ được sinh bằng JS -->
+                </tbody>
+            </table>
+        </div>
+        <div class="mt-2 text-xs text-gray-500 flex gap-4">
+            <span><i class="fa-solid fa-circle-info text-indigo-400 mr-1"></i> Bấm trực tiếp vào các ô màu trắng để nhập số liệu.</span>
+            <span><i class="fa-solid fa-calculator text-indigo-400 mr-1"></i> Các ô nền màu xanh sẽ tự động tính toán.</span>
+        </div>
+    </div>
+
+    <!-- KHUNG BẢN IN PDF -->
+    <div id="print-container" class="w-full text-black">
+        <div style="text-align: center; margin-bottom: 20px;">
+            <div style="font-weight: bold; font-size: 16pt;" id="print-title">BẢNG TỔNG HỢP THEO DÕI NGÀY PHÉP, BÙ THÁNG ...</div>
+        </div>
+
+        <table id="print-table">
+            <thead id="print-table-header">
+                <!-- Được tạo bằng JS -->
+            </thead>
+            <tbody id="print-table-body">
+                <!-- Được tạo bằng JS -->
+            </tbody>
+        </table>
+
+        <div style="display: flex; justify-content: space-between; margin-top: 15px; font-size: 12pt;">
+            <div style="width: 50%;">
+                <span style="font-weight: bold;">Ghi chú:</span> Số ngày bù bắt đầu tính từ ngày 01/01/2026.
+            </div>
+            <div style="width: 50%; text-align: right; font-style: italic;" id="print-date">
+                Mộ Đức, ngày ... tháng ... năm ...
+            </div>
+        </div>
+
+        <div style="display: flex; justify-content: space-between; margin-top: 30px; font-size: 13pt;">
+            <div style="text-align: center; width: 50%;">
+                <div style="font-weight: bold;">PHỤ TRÁCH ĐIỂM Y TẾ</div>
+            </div>
+            <div style="text-align: center; width: 50%;">
+                <div style="font-weight: bold;">NGƯỜI TỔNG HỢP</div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- MODAL THIẾT LẬP API -->
+    <div id="setup-modal" class="fixed inset-0 bg-black/50 z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-xl shadow-2xl w-full max-w-lg p-5">
+            <h3 class="font-bold text-lg mb-4 text-indigo-800"><i class="fa-solid fa-link mr-2"></i>Cấu hình API Google Sheets</h3>
+            <p class="text-sm text-gray-600 mb-3">Sử dụng chung link API với Lịch Trực và Bảng Chấm Công.</p>
+            <input type="text" id="api-url" placeholder="https://script.google.com/.../exec" class="w-full p-3 border border-gray-300 rounded-lg outline-none focus:border-indigo-500 mb-4">
+            <div class="flex justify-end gap-2">
+                <button onclick="toggleSetupModal()" class="px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300">Hủy</button>
+                <button onclick="saveApiUrl()" class="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">Lưu kết nối</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const STAFF_LIST = [
+            'BS Đức', 'BS Nguyện', 'BS Phu', 'Bs Thuyên',
+            'ĐD Vinh', 'ĐD Trúc', 'ĐD Lài', 'ĐD Thanh', 'ĐD Nguyệt', 'ĐD Ly Va',
+            'NHS Trâm', 'NHS Tin', 'NHS Lan', 'NHS Thy', 'NHS Việt', 'NHS Bé', 'NHS Thuỷ', 'NHS Thắm',
+            'Ys Phương', 'Ys Vũ', 'Ys Thủy', 'Ys Tuệ', 'CN Thu'
+        ];
+
+        let phepBuData = [];
+        let currentMonth = new Date().getMonth() + 1;
+        let currentYear = new Date().getFullYear();
+
+        window.onload = () => {
+            document.getElementById('select-month').value = currentMonth;
+            document.getElementById('select-year').value = currentYear;
+            
+            const savedUrl = localStorage.getItem('chamCongApiUrl'); // Dùng chung key với chấm công
+            if(savedUrl) document.getElementById('api-url').value = savedUrl;
+
+            initEmptyData();
+            generateGrid();
+        };
+
+        function initEmptyData() {
+            phepBuData = STAFF_LIST.map((name, index) => ({
+                id: index,
+                name: name,
+                // Ngày bù
+                buTonTruoc: 0,
+                buTruc: 0,
+                buT7CN: 0,
+                buDaNghi: 0,
+                // Phép
+                thoiGianCT: "",
+                phepTonTruoc: 0,
+                phepNamNay: 12,
+                phepConLaiDenThang: 12,
+                phepDaNghi: 0
+            }));
+        }
+
+        function getPrevNextMonth(m, y) {
+            let prevM = m - 1; let prevY = y;
+            if (prevM < 1) { prevM = 12; prevY = y - 1; }
+            
+            let nextM = m + 1; let nextY = y;
+            if (nextM > 12) { nextM = 1; nextY = y + 1; }
+            
+            return { prevM, prevY, nextM, nextY };
+        }
+
+        function generateGrid() {
+            currentMonth = parseInt(document.getElementById('select-month').value);
+            currentYear = parseInt(document.getElementById('select-year').value);
+
+            renderHeader();
+            renderBody();
+        }
+
+        function renderHeader() {
+            const { prevM, nextM } = getPrevNextMonth(currentMonth, currentYear);
+            const thead = document.getElementById('grid-header');
+            
+            let html = `
+                <tr>
+                    <th rowspan="2" class="p-2 sticky-col-1 border border-gray-300 w-10">TT</th>
+                    <th rowspan="2" class="p-2 sticky-col-2 border border-gray-300 min-w-[160px] text-left">Họ và tên</th>
+                    <th colspan="6" class="p-2 border border-gray-300 bg-blue-50 text-blue-800 uppercase tracking-wide">Ngày Bù</th>
+                    <th colspan="6" class="p-2 border border-gray-300 bg-amber-50 text-amber-800 uppercase tracking-wide">Ngày Phép</th>
+                </tr>
+                <tr>
+                    <!-- CỘT BÙ -->
+                    <th class="p-1.5 border border-gray-300 font-medium w-16 text-[11px] leading-tight">Số ngày bù tồn lại hết tháng ${prevM}</th>
+                    <th class="p-1.5 border border-gray-300 font-medium w-16 text-[11px] leading-tight">Ngày trực trong tháng ${currentMonth}</th>
+                    <th class="p-1.5 border border-gray-300 font-medium w-16 text-[11px] leading-tight">Đi làm ngày T7, CN, Lễ</th>
+                    <th class="p-1.5 border border-gray-300 font-bold bg-blue-100 text-blue-900 w-16 text-[11px] leading-tight">Tổng cộng ngày bù tháng ${currentMonth}</th>
+                    <th class="p-1.5 border border-gray-300 font-medium w-16 text-[11px] leading-tight">Ngày bù đã nghỉ trong tháng ${currentMonth}</th>
+                    <th class="p-1.5 border border-gray-300 font-bold bg-blue-100 text-blue-900 w-16 text-[11px] leading-tight">Ngày bù tồn chuyển sang tháng ${nextM}</th>
+                    
+                    <!-- CỘT PHÉP -->
+                    <th class="p-1.5 border border-gray-300 font-medium w-20 text-[11px] leading-tight">Thời gian công tác</th>
+                    <th class="p-1.5 border border-gray-300 font-medium w-16 text-[11px] leading-tight">Phép tồn lại của năm ${currentYear - 1}</th>
+                    <th class="p-1.5 border border-gray-300 font-medium w-16 text-[11px] leading-tight">Phép năm ${currentYear}</th>
+                    <th class="p-1.5 border border-gray-300 font-medium bg-amber-100 text-amber-900 w-16 text-[11px] leading-tight">Phép còn lại đến tháng ${currentMonth}</th>
+                    <th class="p-1.5 border border-gray-300 font-medium w-16 text-[11px] leading-tight">Phép đã nghỉ trong tháng</th>
+                    <th class="p-1.5 border border-gray-300 font-bold bg-amber-200 text-amber-900 w-16 text-[11px] leading-tight">Ngày phép tồn chuyển sang tháng ${nextM}</th>
+                </tr>
+            `;
+            thead.innerHTML = html;
+        }
+
+        function getSafeNum(val) {
+            let num = parseFloat(val);
+            return isNaN(num) ? 0 : num;
+        }
+
+        function handleInput(empId, field, value) {
+            const emp = phepBuData.find(e => e.id === empId);
+            if(emp) {
+                if(field === 'thoiGianCT') {
+                    emp[field] = value;
+                } else {
+                    emp[field] = value === '' ? 0 : getSafeNum(value);
+                }
+                renderBody(); // Cập nhật lại giao diện để hiện ô tổng
+            }
+        }
+
+        function renderBody() {
+            const tbody = document.getElementById('grid-body');
+            let html = '';
+
+            const searchTerm = document.getElementById('search-emp')?.value.toLowerCase().trim() || '';
+            const filteredData = phepBuData.filter(emp => emp.name.toLowerCase().includes(searchTerm));
+            
+            let displayIndex = 1;
+
+            filteredData.forEach((emp) => {
+                // Tự động tính toán các trường
+                const tongBu = getSafeNum(emp.buTonTruoc) + getSafeNum(emp.buTruc) + getSafeNum(emp.buT7CN);
+                const buTonSau = tongBu - getSafeNum(emp.buDaNghi);
+                const phepTonSau = getSafeNum(emp.phepConLaiDenThang) - getSafeNum(emp.phepDaNghi);
+
+                html += `<tr class="hover:bg-indigo-50/40 border-b border-gray-200 transition">
+                    <td class="p-0 sticky-col-1 font-medium text-gray-500 bg-white border border-gray-200">${displayIndex}</td>
+                    <td class="p-2 sticky-col-2 text-left font-bold text-gray-800 bg-white border border-gray-200">${emp.name}</td>
+                    
+                    <!-- BÙ -->
+                    <td class="p-0 border border-gray-200"><input type="number" class="cell-input" value="${emp.buTonTruoc || ''}" onchange="handleInput(${emp.id}, 'buTonTruoc', this.value)"></td>
+                    <td class="p-0 border border-gray-200"><input type="number" class="cell-input" value="${emp.buTruc || ''}" onchange="handleInput(${emp.id}, 'buTruc', this.value)"></td>
+                    <td class="p-0 border border-gray-200"><input type="number" class="cell-input" value="${emp.buT7CN || ''}" onchange="handleInput(${emp.id}, 'buT7CN', this.value)"></td>
+                    <td class="p-0 border border-gray-200 bg-blue-50/50"><input type="text" class="cell-input font-bold" value="${tongBu || ''}" readonly tabindex="-1"></td>
+                    <td class="p-0 border border-gray-200"><input type="number" class="cell-input" value="${emp.buDaNghi || ''}" onchange="handleInput(${emp.id}, 'buDaNghi', this.value)"></td>
+                    <td class="p-0 border border-gray-200 bg-blue-50/50"><input type="text" class="cell-input font-bold text-blue-700" value="${buTonSau || ''}" readonly tabindex="-1"></td>
+                    
+                    <!-- PHÉP -->
+                    <td class="p-0 border border-gray-200"><input type="text" class="cell-input text-[11px]" value="${emp.thoiGianCT || ''}" onchange="handleInput(${emp.id}, 'thoiGianCT', this.value)"></td>
+                    <td class="p-0 border border-gray-200"><input type="number" class="cell-input" value="${emp.phepTonTruoc || ''}" onchange="handleInput(${emp.id}, 'phepTonTruoc', this.value)"></td>
+                    <td class="p-0 border border-gray-200"><input type="number" class="cell-input" value="${emp.phepNamNay || ''}" onchange="handleInput(${emp.id}, 'phepNamNay', this.value)"></td>
+                    <td class="p-0 border border-gray-200 bg-amber-50/50"><input type="number" class="cell-input font-medium" value="${emp.phepConLaiDenThang || ''}" onchange="handleInput(${emp.id}, 'phepConLaiDenThang', this.value)"></td>
+                    <td class="p-0 border border-gray-200"><input type="number" class="cell-input" value="${emp.phepDaNghi || ''}" onchange="handleInput(${emp.id}, 'phepDaNghi', this.value)"></td>
+                    <td class="p-0 border border-gray-200 bg-amber-100/50"><input type="text" class="cell-input font-bold text-amber-700" value="${phepTonSau || ''}" readonly tabindex="-1"></td>
+                </tr>`;
+                displayIndex++;
+            });
+
+            tbody.innerHTML = html;
+        }
+
+        function toggleSetupModal() { document.getElementById('setup-modal').classList.toggle('hidden'); }
+        function saveApiUrl() { 
+            localStorage.setItem('chamCongApiUrl', document.getElementById('api-url').value.trim()); 
+            toggleSetupModal(); 
+        }
+        function showLoading(text) { document.getElementById('loading-text').innerText = text; document.getElementById('loading-overlay').style.display = 'flex'; }
+        function hideLoading() { document.getElementById('loading-overlay').style.display = 'none'; }
+        function getApiUrl() { const u = document.getElementById('api-url').value.trim(); if(!u) { alert("Vui lòng thiết lập API!"); return null; } return u; }
+
+        async function syncFromTimesheet() {
+            const url = getApiUrl(); if(!url) return;
+            
+            if(!confirm(`Hệ thống sẽ kéo dữ liệu từ Bảng Chấm Công tháng ${currentMonth}/${currentYear} để tự động đếm: Ngày trực, Ngày làm T7/CN, Phép đã nghỉ, Bù đã nghỉ.\n\nLưu ý: Dữ liệu bị ghi đè. Bạn có chắc chắn?`)) return;
+
+            showLoading(`Đang trích xuất dữ liệu Bảng Chấm Công T${currentMonth}...`);
+            
+            try {
+                // Ưu tiên thử tải mẫu TT133 (Sáng/Chiều) trước
+                let response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({ action: 'loadAttendance133', month: currentMonth, year: currentYear })
+                });
+                let result = await response.json();
+                
+                let isTT133 = true;
+                if (result.status === 'empty') {
+                    // Nếu không có, thử tải mẫu thường (1 mã/ngày)
+                    response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify({ action: 'loadAttendance', month: currentMonth, year: currentYear })
+                    });
+                    result = await response.json();
+                    isTT133 = false;
+                }
+
+                if (result.status === 'success' && result.records) {
+                    let syncCount = 0;
+                    
+                    result.records.forEach(rec => {
+                        const targetEmp = phepBuData.find(e => e.name === rec.name);
+                        
+                        if (targetEmp && rec.days) {
+                            let buTruc = 0; let buT7CN = 0; let buDaNghi = 0; let phepDaNghi = 0;
+                            const daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
+                            
+                            for (let d = 1; d <= daysInMonth; d++) {
+                                const dateObj = new Date(currentYear, currentMonth - 1, d);
+                                const isWeekend = (dateObj.getDay() === 0 || dateObj.getDay() === 6);
+                                
+                                if (isTT133) {
+                                    // Bóc tách Sáng/Chiều (VD: "+|P", "+T|+T")
+                                    const codeStr = rec.days[d] || '';
+                                    const parts = codeStr.split('|');
+                                    [parts[0] || '', parts[1] || ''].forEach(code => {
+                                        if (code === '+T') buTruc += 0.5; // Ca trực
+                                        else if ((code === '+' || code === 'SP') && isWeekend) buT7CN += 0.5; // T7, CN
+                                        else if (code === 'NB') buDaNghi += 0.5; // Nghỉ bù
+                                        else if (code === 'P') phepDaNghi += 0.5; // Nghỉ phép
+                                    });
+                                } else {
+                                    // Mẫu thường: T, X, B, P
+                                    const code = rec.days[d] || '';
+                                    if (code === 'T') buTruc += 1;
+                                    else if (code === 'X' && isWeekend) buT7CN += 1;
+                                    else if (code === 'B') buDaNghi += 1;
+                                    else if (code === 'P') phepDaNghi += 1;
+                                }
+                            }
+                            
+                            // Cập nhật lại số liệu cho nhân viên
+                            targetEmp.buTruc = buTruc;
+                            targetEmp.buT7CN = buT7CN;
+                            targetEmp.buDaNghi = buDaNghi;
+                            targetEmp.phepDaNghi = phepDaNghi;
+                            syncCount++;
+                        }
+                    });
+                    
+                    renderBody();
+                    alert(`Đồng bộ thành công dữ liệu của ${syncCount} nhân sự từ Bảng Chấm Công tháng ${currentMonth}!`);
+                } else {
+                    alert(`Chưa có dữ liệu Bảng Chấm Công của tháng ${currentMonth}/${currentYear} trên hệ thống. Vui lòng làm Bảng chấm công và "Lưu lên Cloud" trước.`);
+                }
+            } catch (error) {
+                alert("Lỗi kết nối khi đồng bộ từ Bảng Chấm Công.");
+            } finally {
+                hideLoading();
+            }
+        }
+
+        async function saveData() {
+            const url = getApiUrl(); if(!url) return;
+            showLoading(`Đang lưu dữ liệu T${currentMonth}...`);
+            
+            const dataToSave = {
+                month: currentMonth, year: currentYear, records: phepBuData
+            };
+            
+            try {
+                const response = await fetch(url, { 
+                    method: 'POST', 
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' }, 
+                    body: JSON.stringify({ action: 'savePhepBu', data: dataToSave }) 
+                });
+                const result = await response.json();
+                if(result.status === 'success') alert(`Đã lưu dữ liệu Phép/Bù T${currentMonth} thành công!`);
+                else alert("Lỗi: " + result.message);
+            } catch(e) { 
+                alert("Đã gửi lệnh lưu. Hãy kiểm tra Google Sheets."); 
+            } finally { hideLoading(); }
+        }
+
+        async function loadData() {
+            const url = getApiUrl(); if(!url) return;
+            showLoading(`Đang tải dữ liệu T${currentMonth}...`);
+            try {
+                const response = await fetch(url, { 
+                    method: 'POST', 
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' }, 
+                    body: JSON.stringify({ action: 'loadPhepBu', month: currentMonth, year: currentYear }) 
+                });
+                const result = await response.json();
+                if(result.status === 'success' && result.records) {
+                    phepBuData = STAFF_LIST.map((name, index) => {
+                        const rec = result.records.find(r => r.name === name);
+                        if (rec) return { ...rec, id: index };
+                        return { id: index, name: name, buTonTruoc: 0, buTruc: 0, buT7CN: 0, buDaNghi: 0, thoiGianCT: "", phepTonTruoc: 0, phepNamNay: 12, phepConLaiDenThang: 12, phepDaNghi: 0 };
+                    });
+                    renderBody();
+                } else if(result.status === 'empty') { 
+                    // TỰ ĐỘNG KẾT CHUYỂN TỪ THÁNG TRƯỚC NẾU THÁNG HIỆN TẠI TRỐNG
+                    const { prevM, prevY } = getPrevNextMonth(currentMonth, currentYear);
+                    const prevRes = await fetch(url, { 
+                        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, 
+                        body: JSON.stringify({ action: 'loadPhepBu', month: prevM, year: prevY }) 
+                    });
+                    const prevResult = await prevRes.json();
+                    
+                    if (prevResult.status === 'success' && prevResult.records) {
+                        alert(`Chưa có dữ liệu T${currentMonth}. Hệ thống đã tự động kết chuyển Số Tồn từ tháng ${prevM}/${prevY} sang làm Số Dư Đầu Kỳ.`);
+                        phepBuData = STAFF_LIST.map((name, index) => {
+                            const rec = prevResult.records.find(r => r.name === name);
+                            if (rec) {
+                                const tongBuTruoc = getSafeNum(rec.buTonTruoc) + getSafeNum(rec.buTruc) + getSafeNum(rec.buT7CN);
+                                const buTonSauTruoc = tongBuTruoc - getSafeNum(rec.buDaNghi);
+                                const phepTonSauTruoc = getSafeNum(rec.phepConLaiDenThang) - getSafeNum(rec.phepDaNghi);
+                                
+                                let phepConLai = phepTonSauTruoc;
+                                let phepTonTruoc = getSafeNum(rec.phepTonTruoc);
+                                let phepNamNay = getSafeNum(rec.phepNamNay);
+                                
+                                // Nếu là tháng 1: Chuyển phép tồn sang năm cũ và cấp 12 ngày phép mới
+                                if (currentMonth === 1) {
+                                    phepTonTruoc = phepTonSauTruoc;
+                                    phepNamNay = 12; 
+                                    phepConLai = phepTonTruoc + phepNamNay;
+                                }
+                                
+                                return { id: index, name: name, buTonTruoc: buTonSauTruoc, buTruc: 0, buT7CN: 0, buDaNghi: 0, thoiGianCT: rec.thoiGianCT || "", phepTonTruoc: phepTonTruoc, phepNamNay: phepNamNay, phepConLaiDenThang: phepConLai, phepDaNghi: 0 };
+                            }
+                            return { id: index, name: name, buTonTruoc: 0, buTruc: 0, buT7CN: 0, buDaNghi: 0, thoiGianCT: "", phepTonTruoc: 0, phepNamNay: 12, phepConLaiDenThang: 12, phepDaNghi: 0 };
+                        });
+                    } else {
+                        alert(`Chưa có dữ liệu Phép/Bù của tháng ${currentMonth}/${currentYear}. Hiển thị bảng trống.`); 
+                        initEmptyData(); 
+                    }
+                    renderBody(); 
+                }
+            } catch (e) { alert("Lỗi tải dữ liệu. Kiểm tra lại kết nối."); } finally { hideLoading(); }
+        }
+
+        function exportToExcel() {
+            const { prevM, nextM } = getPrevNextMonth(currentMonth, currentYear);
+            
+            const wsData = [
+                [`BẢNG TỔNG HỢP THEO DÕI NGÀY PHÉP, BÙ THÁNG ${currentMonth}/${currentYear}`],
+                [],
+                ['TT', 'Họ và tên', 'NGÀY BÙ', '', '', '', '', '', 'NGÀY PHÉP', '', '', '', '', ''],
+                ['', '', 
+                 `Số ngày bù tồn lại hết tháng ${prevM}/${currentYear}`, 
+                 `Ngày trực trong tháng ${currentMonth}/${currentYear}`,
+                 `Đi làm ngày T7, CN, Lễ`,
+                 `Tổng cộng ngày bù tháng ${currentMonth}/${currentYear}`,
+                 `Ngày bù đã nghỉ trong tháng ${currentMonth}/${currentYear}`,
+                 `Ngày bù tồn chuyển sang tháng ${nextM}`,
+                 `Thời gian công tác`,
+                 `Phép tồn lại của năm ${currentYear - 1}`,
+                 `Phép năm ${currentYear}`,
+                 `Phép còn lại đến tháng ${currentMonth}`,
+                 `Phép đã nghỉ trong tháng`,
+                 `Ngày phép tồn chuyển sang tháng ${nextM}`
+                ]
+            ];
+
+            phepBuData.forEach((emp, index) => {
+                const tongBu = getSafeNum(emp.buTonTruoc) + getSafeNum(emp.buTruc) + getSafeNum(emp.buT7CN);
+                const buTonSau = tongBu - getSafeNum(emp.buDaNghi);
+                const phepTonSau = getSafeNum(emp.phepConLaiDenThang) - getSafeNum(emp.phepDaNghi);
+                
+                wsData.push([
+                    index + 1, emp.name, 
+                    emp.buTonTruoc, emp.buTruc, emp.buT7CN, tongBu, emp.buDaNghi, buTonSau,
+                    emp.thoiGianCT, emp.phepTonTruoc, emp.phepNamNay, emp.phepConLaiDenThang, emp.phepDaNghi, phepTonSau
+                ]);
+            });
+
+            const merges = [
+                { s: {r:0, c:0}, e: {r:0, c:13} }, // Tiêu đề
+                { s: {r:2, c:0}, e: {r:3, c:0} }, // TT
+                { s: {r:2, c:1}, e: {r:3, c:1} }, // Tên
+                { s: {r:2, c:2}, e: {r:2, c:7} }, // Header Ngày Bù
+                { s: {r:2, c:8}, e: {r:2, c:13} } // Header Ngày Phép
+            ];
+
+            const ws = XLSX.utils.aoa_to_sheet(wsData);
+            ws['!merges'] = merges;
+            
+            const wscols = [{wch: 5}, {wch: 22}]; 
+            for(let i=0; i<12; i++) wscols.push({wch: 12});
+            ws['!cols'] = wscols;
+
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, `PhepBu_T${currentMonth}`);
+            XLSX.writeFile(wb, `TheoDoi_PhepBu_T${currentMonth}_${currentYear}.xls`);
+        }
+
+        function printTimesheet() {
+            document.getElementById('print-title').innerText = `BẢNG TỔNG HỢP THEO DÕI NGÀY PHÉP, BÙ THÁNG ${currentMonth}/${currentYear}`;
+            
+            const { prevM, nextM } = getPrevNextMonth(currentMonth, currentYear);
+            const thead = document.getElementById('print-table-header');
+            
+            thead.innerHTML = `
+                <tr>
+                    <th rowspan="2" style="width:3%;">TT</th>
+                    <th rowspan="2" style="width:15%;">Họ và tên</th>
+                    <th colspan="6">NGÀY BÙ</th>
+                    <th colspan="6">NGÀY PHÉP</th>
+                </tr>
+                <tr>
+                    <th style="width:6%;">Số ngày bù tồn lại hết tháng ${prevM}</th>
+                    <th style="width:6%;">Ngày trực trong tháng ${currentMonth}</th>
+                    <th style="width:6%;">Đi làm ngày T7, CN, Lễ</th>
+                    <th style="width:6%;">Tổng cộng ngày bù tháng ${currentMonth}</th>
+                    <th style="width:6%;">Ngày bù đã nghỉ trong tháng ${currentMonth}</th>
+                    <th style="width:6%;">Ngày bù tồn chuyển sang tháng ${nextM}</th>
+                    
+                    <th style="width:10%;">Thời gian công tác</th>
+                    <th style="width:6%;">Phép tồn lại của năm ${currentYear - 1}</th>
+                    <th style="width:6%;">Phép năm ${currentYear}</th>
+                    <th style="width:6%;">Phép còn lại đến tháng ${currentMonth}</th>
+                    <th style="width:6%;">Phép đã nghỉ trong tháng</th>
+                    <th style="width:6%;">Ngày phép tồn chuyển sang tháng ${nextM}</th>
+                </tr>
+            `;
+
+            const tbody = document.getElementById('print-table-body');
+            let bHtml = '';
+            
+            phepBuData.forEach((emp, index) => {
+                const tongBu = getSafeNum(emp.buTonTruoc) + getSafeNum(emp.buTruc) + getSafeNum(emp.buT7CN);
+                const buTonSau = tongBu - getSafeNum(emp.buDaNghi);
+                const phepTonSau = getSafeNum(emp.phepConLaiDenThang) - getSafeNum(emp.phepDaNghi);
+
+                bHtml += `<tr>
+                    <td>${index + 1}</td>
+                    <td style="text-align: left;">${emp.name}</td>
+                    <td>${emp.buTonTruoc || ''}</td>
+                    <td>${emp.buTruc || ''}</td>
+                    <td>${emp.buT7CN || ''}</td>
+                    <td style="font-weight: bold;">${tongBu || ''}</td>
+                    <td>${emp.buDaNghi || ''}</td>
+                    <td style="font-weight: bold;">${buTonSau || ''}</td>
+                    
+                    <td style="font-size: 8pt;">${emp.thoiGianCT || ''}</td>
+                    <td>${emp.phepTonTruoc || ''}</td>
+                    <td>${emp.phepNamNay || ''}</td>
+                    <td>${emp.phepConLaiDenThang || ''}</td>
+                    <td>${emp.phepDaNghi || ''}</td>
+                    <td style="font-weight: bold;">${phepTonSau || ''}</td>
+                </tr>`;
+            });
+            tbody.innerHTML = bHtml;
+
+            const today = new Date();
+            const lastDay = new Date(currentYear, currentMonth, 0).getDate(); // Lấy ngày cuối tháng
+            document.getElementById('print-date').innerText = `Mộ Đức, ngày ${lastDay} tháng ${currentMonth} năm ${currentYear}`;
+
+            setTimeout(() => { window.print(); }, 300);
+        }
+    </script>
+</body>
+</html>
